@@ -1,71 +1,92 @@
 # alex-ext
 
-一个可运行的 MCP stdio 样例。独立进程提供合成事件、本地模拟代发与办理、按键查证。所有操作只读写临时夹具。预留模块名 `github.com/open-alex/alex-ext`，未发布。
+[alex-ext](https://github.com/open-alex/alex-ext) 是一个能在本机跑起来的 Go 插件和 Python 参考宿主。合成会话 `dm-one` 收到事件 `e1`，宿主确认事项 `r1` 已登记后，让插件模拟代发，审核通过后再模拟办理。所有写入都在临时目录中。这里没有接入通用 Workflow、真实私聊监听或 Alex 线上业务。
 
-## 许可与来源
+## 跑一次
 
-本包自有代码采用 [Apache-2.0](LICENSE)。可选的官方客户端联测依赖见[模块清单](compat/go.mod)和[校验和](compat/go.sum)。第三方模块源码未打包，其原许可和声明继续适用。
-
-`local/alex-sdk` 中的 [go.mod](local/alex-sdk/go.mod)、[serve.go](local/alex-sdk/serve.go) 和 [types.go](local/alex-sdk/types.go) 逐字节取自 `github.com/open-alex/alex-sdk` 的 `v0.0.0-local.2` 源码包 `alex-sdk.zip` 顶层目录 `alex-sdk/`，同样采用 [Apache-2.0](LICENSE)。完整许可文本在本包根目录。三个文件的摘要与来源 ZIP 摘要见[锁文件](sdk.lock.json)。
-
-## 解压后运行
-
-进入本目录。基础要求为 Go 1.22+、sh、mktemp、Python 3.9+（含 sqlite3 和 asyncio），Unix 文件系统支持硬链接、文件锁和 Unix 流套接字。无需同级源码。只编译样例时用 Go 即可。
+准备 Git、Go 1.22+、Python 3.9+（含 sqlite3 和 asyncio）以及 Unix 环境（sh、mktemp、硬链接、文件锁和 Unix 流套接字）。首次构建需要联网下载 Go 模块。只需克隆这个仓库，无需账户或常驻服务。
 
 ```sh
-export GOWORK=off GOENV=off GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local
-python3 -I -B tools/sdk.py check
-go vet ./...
-go test -count=1 -v ./...
-out=$(mktemp -d)
-go build -trimpath -o "$out/sample" .
+git clone https://github.com/open-alex/alex-ext.git
+cd alex-ext
 sh run.sh
-sh live/run.sh
 ```
 
-|入口|验收方式|
+脚本检查、测试并构建插件，然后用[合成事件](driver/check.py)启动宿主。看输出表的第一行和“办理丢回执”一行。
+
+|场景|代发|审核|提醒|办理|查证（发/提醒/办）|写入（发/提醒/办）|结果|
+|---|---:|---:|---:|---:|---|---|---|
+|正常通过|1|1|0|1|1/0/1|1/0/1|完成|
+|办理丢回执|1|1|0|1|1/0/1|1/0/1|完成|
+
+两次演示中，插件各写一笔代发和一笔办理。第二次即使丢了回复，宿主也能按原键查到办理结果。其他行的“已忽略”和“待办”展示了去重、拒绝和无法确认的情况。脚本会核对宿主记录与插件账本，全部符合预期才以 0 退出。
+
+## 谁在运行
+
+[alex-sdk](https://github.com/open-alex/alex-sdk) 是编译进插件的 Go 库。运行时，参考宿主每调用一个工具就启动一个独立的 `sample` 进程，经 MCP stdio 初始化、列出工具并调用。进程退出后，双方各自保留状态。
+
+```mermaid
+flowchart TD
+    SDK["alex-sdk · Go 库"] -->|编译进| P["sample 插件进程"]
+    H["参考宿主 · driver/host.py"] <-->|MCP stdio| P
+    H --> D["state.db · 游标、待办、意图和回执"]
+    P -->|读事件| E["stream.json"]
+    P -->|按键读写| L["ledger · 模拟动作账本"]
+    S["合成源 · 驱动或 live/source.py"] --> E
+    S -.->|可选 wake/1| C["消费者 · live/consumer.py"]
+    C -->|复用宿主调用与处理逻辑| H
+```
+
+普通拉取由驱动预置事件，宿主从已保存的游标读到流末尾就处理待办。[可选的实时示例](live/README.md)由源更新事件流，再用本机套接字唤醒消费者。消费者首次订阅只登记已有历史，收到信号或重连后仍用 `events_next` 补拉。通知只提示有变化，不携带事件或授权。
+
+## 一件事怎样办完
+
+以下是[参考宿主](driver/host.py)的正常路径。图中省略重复握手和后三个工具共有的 `"protocol":"0.1"` 参数。完整报文见 [SDK 协议](https://github.com/open-alex/alex-sdk/blob/main/PROTOCOL.md)。
+
+```mermaid
+sequenceDiagram
+    participant H as 参考宿主
+    participant P as sample 插件
+    H->>P: manifest {}
+    P-->>H: sample、协议 0.1 和能力清单
+    H->>P: events_next cursor=""
+    P-->>H: dm-one 的 e1，事项 r1，next="1"
+    H->>P: events_next cursor="1"
+    P-->>H: event=null，next="1"
+    H->>H: 检查代发权限，保存意图
+    H->>P: action_apply key=r1.send，向 room-one 模拟代发
+    P-->>H: succeeded，回执 r1.send
+    H->>P: action_lookup key=r1.send
+    P-->>H: succeeded，返回目标和内容
+    H->>H: 核对代发，审核本地证据，检查办理权限并保存意图
+    H->>P: action_apply key=r1.apply，办理 r1
+    P-->>H: succeeded，回执 r1.apply
+    H->>P: action_lookup key=r1.apply
+    P-->>H: succeeded，返回事项 r1 和回执 r1.apply
+    H->>H: 逐项核对后标记完成
+```
+
+例如，办理时宿主传给 `action_apply` 的参数如下。插件核对本次授权后才会写账本。
+
+```json
+{"protocol":"0.1","key":"r1.apply","capability":"request.apply","correlation":"r1","input":{"request":"r1"}}
+```
+
+- **谁授权**　宿主核对清单，按本地策略给每次调用单独传入 `LAB_GRANT`。发现无需授权，收件用 `events.read`，代发或提醒用 `message.send`，办理用 `request.apply`，查证用 `receipt.read`。基础宿主固定允许收件和查证。事件本身不能授权、指定目标或提供审核证据。
+- **什么会触发**　宿主按来源和事件 ID 去重，只有指定会话中已登记事项的 `live` 请求能新建待办。回显 `echo`、历史补拉 `backfill` 只记收件。同一事项重复催办也不会再建一次待办。
+- **回复丢了怎么办**　插件在同一数据根按动作键去重。宿主发出前先记意图，按原键查证。查不到、结果未知或不匹配就保留待办，不盲目重发。明确拒绝则记录失败。
+
+## 开发自己的插件
+
+1. 参考 [sample.go](sample.go) 实现 [sdk.Plugin](https://github.com/open-alex/alex-sdk/blob/main/types.go) 的 `Manifest`、`Next`、`Apply`、`Lookup`，把事件读取和幂等写入接到自己的数据源。
+2. 参考 [main.go](main.go) 调用 `sdk.Serve(os.Stdin, os.Stdout, p)`。标准输出留给协议。样例为每个绑定预建独立目录，宿主通过 `--data-root` 传入绝对路径。环境变量只模拟授权，不提供安全隔离。
+3. 在仓库根目录用 `go build -o sample .` 单独构建，或运行下面的脚本看实际交互。单独启动插件时，它会等候标准输入上的 MCP 请求。
+
+|入口|看什么|
 |---|---|
-|[基础驱动](driver/check.py) · `sh run.sh`|校验 SDK，执行 vet、5 项 Go 测试、构建，再跑 23 个黑盒场景。逐项对比 SQLite 与合成账本，包括预期拒绝、未决和重启|
-|[通知驱动](live/check.py) · `sh live/run.sh`|20 个独立绑定。最后一行 JSON 的 audited 应为 20，writes 和 receipts 均为 57。blocked 是故障用例的预期输出|
-|[官方客户端](compat/compat_test.go) · `sh compat/run.sh`|可选独立模块，Go 1.25+。预热 [go.sum](compat/go.sum) 对应的 9 个模块版本后离线运行。检查协商、四工具、错误与权限、同键重放和数据根隔离|
+|`sh live/run.sh`|[源](live/source.py)和[消费者](live/consumer.py)演示唤醒与恢复。末行 JSON 应有 `audited=20`，`writes` 和 `receipts` 均为 57|
+|`sh compat/run.sh`（Go 1.25+）|[官方 MCP Go 客户端测试](compat/compat_test.go)从父模块构建插件，打印四个工具的实际响应，最后显示 `PASS`|
 
-脚本从本目录构建，禁用 workspace、下载和工具链切换。基础和通知脚本使用空模块缓存。只有官方 MCP Go SDK v1.9.1 联测读取预存模块缓存，可事先设置 `GOMODCACHE`。测试数据逐例释放，构建缓存留在临时目录。各脚本应以 0 退出。测试环境变量不能限制不可信程序的系统访问。
+脚本禁用 Go workspace，共用 Go 模块缓存，其他临时状态各自隔离。每个入口联网跑过后，可在原命令前加 `GOPROXY=off` 离线复跑。
 
-## 运行边界
-
-[入口](main.go)只从宿主启动参数接收既有目录的绝对路径。每个绑定单独预建一个可信合成数据根，放入 `stream.json`（Event 数组，空流为 `[]`），首次写入时创建 `ledger`。工作目录和 HOME 可随会话更换。登记、授权、进度和待办由宿主另存。不要从消息正文选择目录、授权或动作目标。
-
-|用途|工具|启动方式|本次 LAB_GRANT|
-|---|---|---|---|
-|发现|tools/list 与 manifest|`"$out/sample"`|不传|
-|收件|events_next|`"$out/sample" --data-root "$DATA_ROOT"`|events.read|
-|模拟代发或提醒|action_apply|同上|message.send|
-|模拟办理|action_apply|同上|request.apply|
-|读回执|action_lookup|同上|receipt.read|
-
-每次新进程通过 stdin、stdout 完成初始化与工具调用。[示例实现](sample.go)按授权域和动作键幂等写入，缺授权或能力不符时拒绝。无根目录时只能发现。标签只模拟单项授权，不能替代安全隔离。`LAB_FAULT` 仅供测试注入。数据契约是字符串 `0.1`，MCP 协商响应为 `2025-06-18`，插件软件版本为 `1.0.0`。完整线协议与测试向量随独立 SDK 提供。
-
-[参考宿主](driver/host.py)与[通知消费者](live/consumer.py)均为测试替身。基础驱动固定收件和回执读取权，单独控制两类写入。实时驱动还测试撤销收件或查证权。审核只查本地登记的合成证据，消息中的同名字段无效。真实调度、订阅、授权、审核、进度和业务配置留在 Alex。
-
-[本机通知接线](live/README.md)仅验证合成来源。断线重连主动补拉，连接持续但最后一次通知丢失时，需等下一次信号或重连。未验证真实上游、生产授权、外部动作、断电、多消费者或生产性能。
-
-## 核验与更新 SDK
-
-[go.mod](go.mod) 把未发布的 SDK 版本映射到包内 `./local/alex-sdk`。只有模块声明和两个运行文件。[锁文件](sdk.lock.json)记录版本、来源 ZIP 的 SHA-256 和三个文件各自的 SHA-256。[校验脚本](tools/sdk.py)的普通 check 核对包内副本和绑定。拿到 SDK ZIP 时，可按独立渠道提供的摘要先验来源，再逐字节核对两包。
-
-```sh
-# SDK_ZIP 指向任意位置的 SDK ZIP
-python3 -I -B tools/sdk.py check "$SDK_ZIP"
-```
-
-更新时先在 SDK 增加 VERSION 的本地序号，验证并重新打包，保留顶层 alex-sdk 目录。从可信交付记录读取新包的 SDK_SHA256。在干净的扩展源码副本运行以下命令。更新会覆盖三个文件、锁文件和 require 版本。版本、清单或运行依赖范围变化时先复核。中断后可用同一来源重跑。更新后复核上游许可和声明，按新版本同步两包说明与总览。
-
-```sh
-python3 -I -B tools/sdk.py update "$SDK_ZIP" "$SDK_SHA256"
-python3 -I -B tools/sdk.py check "$SDK_ZIP"
-sh run.sh
-sh live/run.sh
-sh compat/run.sh
-```
-
-摘要能检测差异，不能证明来源可信。请勿手改包内副本。Go 的本地 replace 只在当前主模块生效，未来正式发布时需另行处理版本和依赖。
+两个仓库已在 GitHub 公开，尚未发布版本标签。[go.mod](go.mod) 通过 Go 伪版本锁定 [SDK 提交 f985274](https://github.com/open-alex/alex-sdk/commit/f985274458b52cf21ae82b7db6eb301211933420)，[go.sum](go.sum) 记录校验和。项目采用 [Apache-2.0](LICENSE)，[兼容测试的依赖](compat/go.mod)各自保留原许可。

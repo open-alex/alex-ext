@@ -1,6 +1,6 @@
 # 用合成事件复跑 wake/1
 
-在扩展根目录执行 `sh live/run.sh`。驱动构建样例，等源和消费者就绪后注入消息。每个绑定有独立临时目录。只在可信本机使用，一源一消费者。不会注册系统服务。
+在扩展根目录执行 `sh live/run.sh`。首次构建会下载 [alex-sdk](https://github.com/open-alex/alex-sdk)。缓存预热后可用 `GOPROXY=off sh live/run.sh` 离线运行。驱动构建样例，等源和消费者就绪后注入消息。每个绑定有独立临时目录。只在可信本机使用，一源一消费者。不会注册系统服务。
 
 ```mermaid
 flowchart LR
@@ -24,4 +24,4 @@ flowchart LR
 
 策略夹具含 binding、首次登记开关 enroll、请求到证据的 requests 映射，以及[四项能力](../README.md)的独立布尔开关。首次登记后关闭 enroll，进度丢失时停止。只有登记过的 live 请求进入待办，echo 和 backfill 只收件。动作意图先落盘，不确定时只查原键。stop、fault 只模拟进程退出、丢回复、不可查和结果不符。
 
-每条 pass 可查 effects、receipts、jobs、unknown、calls。ready 只表示本轮结束，不能据此判断成功。latency_ms 是本机单调时钟小样本，起点为投影完成即将通知时。未包含真实上游延迟。完整协议与向量见 SDK 源码包内 WAKE.md 和 testdata/wake1.json。
+每条 pass 可查 effects、receipts、jobs、unknown、calls。ready 只表示本轮结束，不能据此判断成功。latency_ms 是本机单调时钟小样本，起点为投影完成即将通知时。未包含真实上游延迟。详见 SDK 的 [wake/1 协议](https://github.com/open-alex/alex-sdk/blob/main/WAKE.md)和[测试向量](https://github.com/open-alex/alex-sdk/blob/main/testdata/wake1.json)。
