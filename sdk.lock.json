@@ -1,0 +1,10 @@
+{
+  "module": "github.com/open-alex/alex-sdk",
+  "version": "v0.0.0-local.2",
+  "zip_sha256": "e33293701cf71613cb4e0920b26a638c539d7407e548d8ffc342a89e32df6f1e",
+  "files": {
+    "go.mod": "7cb2c4b9ea6f7ea59545f7758ecfb893a58714b24bfcca8836753566c5b75a4e",
+    "serve.go": "d44d4c8ad47e7542a7aea497e043b44c5af85231865b1939709be10ae9c605a7",
+    "types.go": "192642b2f12c73dee6053f9eefe50a4e00e3f72fde65e6be189e09989e41951d"
+  }
+}
